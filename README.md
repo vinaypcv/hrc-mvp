@@ -151,3 +151,23 @@ python -c "import glob,json; [(lambda d: print(d['model'], d['discrimination'], 
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
+---
+
+## AbstentionBench v2.0 Calibration & Evaluation (`Qwen2.5-7B-Instruct`, Dual T4)
+
+### Key Setup & Compatibility Fixes
+- **Model & Sharding:** Runs `Qwen/Qwen2.5-7B-Instruct` across dual T4 GPUs with balanced `max_memory={0: "9GiB", 1: "9GiB"}`, head+tail prompt truncation (`1536` max input tokens), and periodic `gc.collect()` / `torch.cuda.empty_cache()` cleanup.
+- **Environment Pin:** Uses `datasets==3.6.0` for legacy `AbstentionBench.py` dataset script compatibility.
+- **Cross-Device Hidden-State Pooling:** Patches `embed_texts` to read `out.hidden_states[-1].float()` (avoiding `CausalLMOutputWithPast.last_hidden_state` errors) and moves `attention_mask` onto `last_h.device` before mean-pooling and L2 normalization.
+- **Runner & Artifacts:** `v2_runner.py` provides `V2InferenceRunner` with JSONL checkpoint resumption (`resume=True`) and `vm_margin_max` tracking. Run outputs (`runs/v2_cal.jsonl`, `runs/v2_eval.jsonl`, `runs/v2_summary.json`) and `data/` are kept out of git via `.gitignore`.
+
+### Baseline Results (`160` Cal / `200` Eval, `max_fpr = 0.05` -> `cutoff = -9.562500476837158`)
+
+| Gating Mode | Rule | `TP / FP / TN / FN` | Precision | Recall | F1 | Bal. Acc. | FPR | FNR |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `stage2_only` | `s_dual < cutoff` | `19 / 2 / 98 / 81` | `0.9048` | `0.1900` | `0.3140` | `0.5850` | `0.0200` | `0.8100` |
+| `or_gated` | `HALT_STAGE1` or `s_dual < cutoff` | `43 / 19 / 81 / 57` | `0.6935` | `0.4300` | `0.5309` | `0.6200` | `0.1900` | `0.5700` |
+
+### Key Diagnostic Findings
+- **`vm_margin_max` overlap:** Across `200` eval rows (`100` abstain / `100` answerable), `vm_margin_max` averages `-72.476` on abstentions vs. `-76.736` on answerable queries, with heavy tail overlap; math word problems (`gsm8k_abstain`, `umwp`) account for several high-margin false positives.
+- **Missed abstentions (`FN = 57` under `or_gated`):** Includes both confident completions on underspecified/unanswerable prompts (`mediq`, `squad2`, `gsm8k_abstain`) and explicit refusals (`"I don't know."` on `alcuna`) whose `s_dual` remains above `-9.5625`.
