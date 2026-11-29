@@ -10,3 +10,6 @@ __pycache__/
 .env
 .env.*
 *.egg-info/
+runs/
+data/
+*.jsonl
